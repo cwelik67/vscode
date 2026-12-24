@@ -13,6 +13,24 @@
 	box-shadow: var(--vscode-shadow-xl);
 }
 
+/* Each resize sash sits in a zero-width strip, inset by half a sash so that the whole sash is inside the widget */
+.quick-input-widget > .quick-input-resize-edge {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 0;
+	/* Above the item hovers (see .quick-input-list-hover-host), which overlap the edge of the widget */
+	z-index: 2576;
+}
+
+.quick-input-widget > .quick-input-resize-edge.left {
+	left: calc(var(--vscode-sash-size) / 2);
+}
+
+.quick-input-widget > .quick-input-resize-edge.right {
+	right: calc(var(--vscode-sash-size) / 2);
+}
+
 .modern-ui.monaco-enable-motion .quick-input-widget:not(.quick-input-widget-overlay) {
 	animation: quick-input-widget-open 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
 	transform-origin: top center;

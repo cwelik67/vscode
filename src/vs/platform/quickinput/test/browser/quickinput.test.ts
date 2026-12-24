@@ -12,6 +12,7 @@ import { unthemedButtonStyles } from '../../../../base/browser/ui/button/button.
 import { unthemedListStyles } from '../../../../base/browser/ui/list/listWidget.js';
 import { unthemedToggleStyles } from '../../../../base/browser/ui/toggle/toggle.js';
 import { Event } from '../../../../base/common/event.js';
+import { isMacintosh, isWeb } from '../../../../base/common/platform.js';
 import { DeferredPromise, raceTimeout, timeout } from '../../../../base/common/async.js';
 import { IMarkdownString, MarkdownString } from '../../../../base/common/htmlContent.js';
 import { unthemedCountStyles } from '../../../../base/browser/ui/countBadge/countBadge.js';
@@ -46,6 +47,7 @@ import { NullHoverService } from '../../../hover/test/browser/nullHoverService.j
 import { IOpenerService } from '../../../opener/common/opener.js';
 import { getListStyles } from '../../../theme/browser/defaultStyles.js';
 import { quickInputListFocusBackground, quickInputListFocusForeground, quickInputListFocusIconForeground } from '../../../theme/common/colorRegistry.js';
+import { IStorageService, InMemoryStorageService, StorageScope, StorageTarget } from '../../../storage/common/storage.js';
 
 // Sets up an `onShow` listener to allow us to wait until the quick pick is shown (useful when triggering an `accept()` right after launching a quick pick)
 // kick this off before you launch the picker and then await the promise returned after you launch the picker.
@@ -2122,6 +2124,190 @@ suite('QuickInput item hover layout', () => {
 			replacedByInputBox: false,
 			animatesClose: true,
 			animatesNewShow: true,
+		});
+	});
+});
+
+suite('QuickInput resizing', () => {
+	const store = ensureNoDisposablesAreLeakedInTestSuite();
+	const viewStateKey = 'workbench.quickInput.viewState';
+	let storageService: InMemoryStorageService;
+	let fixture: HTMLElement;
+	let controller: QuickInputController;
+
+	setup(() => {
+		storageService = store.add(new InMemoryStorageService());
+	});
+
+	/**
+	 * Shows a picker in a window of the given width. A second call stands for a restart, since it shares the storage.
+	 * With `customWindowControls`, the picker is over a title bar that has the window controls of Windows and Linux.
+	 */
+	function showPicker(windowWidth: number, { anchored = false, customWindowControls = false } = {}): HTMLElement {
+		const container = document.createElement('div');
+		Object.assign(container.style, { position: 'fixed', top: '0', left: '0', width: `${windowWidth}px`, height: '600px' });
+		mainWindow.document.body.appendChild(container);
+		store.add(toDisposable(() => container.remove()));
+		fixture = container;
+
+		const instantiationService = store.add(new TestInstantiationService());
+		instantiationService.stub(IThemeService, new TestThemeService());
+		instantiationService.stub(IConfigurationService, new TestConfigurationService(customWindowControls ? { window: { titleBarStyle: 'custom', controlsStyle: 'custom' } } : undefined));
+		instantiationService.stub(IAccessibilityService, new TestAccessibilityService());
+		instantiationService.stub(IListService, store.add(new ListService()));
+		instantiationService.stub(IStorageService, storageService);
+		instantiationService.stub(ILayoutService, {
+			_serviceBrand: undefined,
+			activeContainer: fixture,
+			mainContainer: fixture,
+			activeContainerDimension: { width: windowWidth, height: 600 },
+			activeContainerOffset: { top: customWindowControls ? 35 : 0, quickPickTop: 0 },
+			onDidLayoutContainer: Event.None,
+			getContainer: () => fixture,
+		});
+		instantiationService.stub(IContextViewService, store.add(instantiationService.createInstance(ContextViewService)));
+		instantiationService.stub(IContextKeyService, store.add(instantiationService.createInstance(ContextKeyService)));
+		instantiationService.stub(IContextMenuService, { onDidShowContextMenu: Event.None });
+		instantiationService.stub(IKeybindingService, {
+			mightProducePrintableCharacter() { return false; },
+			softDispatch() { return NoMatchingKb; },
+		});
+		controller = store.add(instantiationService.createInstance(QuickInputController, {
+			container: fixture,
+			idPrefix: 'testQuickInputResize',
+			ignoreFocusOut() { return true; },
+			returnFocus() { },
+			backKeybindingLabel() { return undefined; },
+			setContextKey() { return undefined; },
+			linkOpenerDelegate() { },
+			hoverDelegate: { showHover() { return undefined; }, delay: 0 },
+			styles: testQuickInputStyles
+		}));
+		controller.layout({ height: 600, width: windowWidth }, 0);
+		const picker = store.add(controller.createQuickPick());
+		if (anchored) {
+			picker.anchor = fixture.appendChild(document.createElement('div'));
+		}
+		picker.show();
+		const widget = fixture.querySelector<HTMLElement>('.quick-input-widget');
+		assert.ok(widget);
+		return widget;
+	}
+
+	/** Gives the window of the picker that was shown last another width. */
+	function resizeWindow(windowWidth: number): void {
+		fixture.style.width = `${windowWidth}px`;
+		controller.layout({ height: 600, width: windowWidth }, 0);
+	}
+
+	function sash(edge: 'left' | 'right'): HTMLElement {
+		const element = fixture.querySelector<HTMLElement>(`.quick-input-resize-edge.${edge} .monaco-sash`);
+		assert.ok(element);
+		return element;
+	}
+
+	/** Drags an edge of the widget by `deltaX` pixels and releases it. */
+	function drag(edge: 'left' | 'right', deltaX: number): void {
+		sash(edge).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 500, clientY: 10 }));
+		mainWindow.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 500 + deltaX, clientY: 10 }));
+		mainWindow.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 500 + deltaX, clientY: 10 }));
+	}
+
+	/** The widget's horizontal bounds in its window, with what is stored for the next start. */
+	function state(widget: HTMLElement) {
+		return { left: widget.style.left, width: widget.style.width, stored: storageService.get(viewStateKey, StorageScope.APPLICATION) ?? null };
+	}
+
+	test('dragging an edge moves both edges, and the width survives a restart', () => {
+		const widget = showPicker(1000);
+		const initially = state(widget);
+		drag('right', 50);
+		const rightEdgeDragged = state(widget);
+		drag('left', -50);
+		const leftEdgeDragged = state(widget);
+		assert.deepStrictEqual({ initially, rightEdgeDragged, leftEdgeDragged, restarted: state(showPicker(1000)) }, {
+			initially: { left: '200px', width: '600px', stored: null },
+			rightEdgeDragged: { left: '150px', width: '700px', stored: '{"width":700}' },
+			leftEdgeDragged: { left: '100px', width: '800px', stored: '{"width":800}' },
+			restarted: { left: '100px', width: '800px', stored: '{"width":800}' },
+		});
+	});
+
+	test('the width stays inside the window around the place of the quick input, and above the minimum', () => {
+		storageService.store(viewStateKey, JSON.stringify({ top: 0.2, left: 0.3 }), StorageScope.APPLICATION, StorageTarget.MACHINE);
+		const widget = showPicker(1000);
+		drag('right', 400);
+		const widened = state(widget);
+		drag('right', -400);
+		const narrowed = state(widget);
+		storageService.store(viewStateKey, JSON.stringify({ width: 800 }), StorageScope.APPLICATION, StorageTarget.MACHINE);
+		const restarted = showPicker(200);
+		const restartedInNarrowWindow = state(restarted);
+		resizeWindow(1000);
+		assert.deepStrictEqual({ widened, narrowed, restartedInNarrowWindow, windowWidened: state(restarted) }, {
+			widened: { left: '0px', width: '600px', stored: '{"top":0.2,"left":0.3,"width":600}' },
+			narrowed: { left: '150px', width: '300px', stored: '{"top":0.2,"left":0.3,"width":300}' },
+			restartedInNarrowWindow: { left: '0px', width: '200px', stored: '{"width":800}' },
+			windowWidened: { left: '100px', width: '800px', stored: '{"width":800}' },
+		});
+	});
+
+	test('double-clicking an edge restores the default width, and resetting the position keeps the width', () => {
+		storageService.store(viewStateKey, JSON.stringify({ top: 0.2, left: 0.4, width: 700 }), StorageScope.APPLICATION, StorageTarget.MACHINE);
+		const widget = showPicker(1000);
+		const initially = state(widget);
+		const header = widget.querySelector('.quick-input-header');
+		assert.ok(header);
+		header.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, detail: 2 }));
+		const positionReset = state(widget);
+		sash('right').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		assert.deepStrictEqual({ initially, positionReset, widthReset: state(widget) }, {
+			initially: { left: '50px', width: '700px', stored: '{"top":0.2,"left":0.4,"width":700}' },
+			positionReset: { left: '150px', width: '700px', stored: '{"width":700}' },
+			widthReset: { left: '200px', width: '600px', stored: null },
+		});
+	});
+
+	test('restoring the default width moves the quick input back inside the window', () => {
+		storageService.store(viewStateKey, JSON.stringify({ top: 0.2, left: 0.15, width: 300 }), StorageScope.APPLICATION, StorageTarget.MACHINE);
+		const widget = showPicker(1000);
+		const initially = state(widget);
+		sash('left').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+		assert.deepStrictEqual({ initially, widthReset: state(widget) }, {
+			initially: { left: '0px', width: '300px', stored: '{"top":0.2,"left":0.15,"width":300}' },
+			widthReset: { left: '0px', width: '600px', stored: '{"top":0.2,"left":0.3}' },
+		});
+	});
+
+	test('a quick input over the title bar stays clear of the window controls when it is widened or moved', () => {
+		const controlsWidth = isWeb || isMacintosh ? 0 : 140; // only Windows and Linux desktop have custom window controls
+		const bounds = (widget: HTMLElement) => ({ left: widget.style.left, width: widget.style.width });
+		const widget = showPicker(1000, { customWindowControls: true });
+		drag('right', 400);
+		const widened = bounds(widget);
+		drag('right', -1000);
+		const header = widget.querySelector('.quick-input-header');
+		assert.ok(header);
+		header.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 400, clientY: 5 }));
+		mainWindow.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 2000, clientY: 5 }));
+		mainWindow.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2000, clientY: 5 }));
+		assert.deepStrictEqual({ widened, movedToTheRight: bounds(widget) }, {
+			widened: { left: `${controlsWidth}px`, width: `${1000 - 2 * controlsWidth}px` },
+			movedToTheRight: { left: `${700 - controlsWidth}px`, width: '300px' },
+		});
+	});
+
+	test('an anchored quick input keeps its own width and has no resizable edges', () => {
+		const look = (widget: HTMLElement) => ({
+			width: widget.style.width,
+			edges: Array.from(widget.querySelectorAll<HTMLElement>('.quick-input-resize-edge'), edge => edge.style.display),
+		});
+		const anchored = look(showPicker(1000, { anchored: true }));
+		storageService.store(viewStateKey, JSON.stringify({ width: 800 }), StorageScope.APPLICATION, StorageTarget.MACHINE);
+		assert.deepStrictEqual({ anchored, anchoredWithSavedWidth: look(showPicker(1000, { anchored: true })), free: look(showPicker(1000)) }, {
+			anchored: { width: '380px', edges: ['none', 'none'] },
+			anchoredWithSavedWidth: { width: '380px', edges: ['none', 'none'] },
+			free: { width: '800px', edges: ['', ''] },
 		});
 	});
 });

@@ -72,9 +72,10 @@
 	content: none;
 }
 
-/* Keep grips on top-level part boundaries, not modal frames or nested resizers. */
+/* Keep grips on top-level part boundaries, not modal frames, nested resizers or the edges of the quick input. */
 .modern-ui .part .monaco-sash::after,
-.modern-ui .monaco-modal-editor-block .monaco-sash::after {
+.modern-ui .monaco-modal-editor-block .monaco-sash::after,
+.modern-ui .quick-input-widget .monaco-sash::after {
 	content: none;
 }
 

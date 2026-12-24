@@ -587,8 +587,9 @@
 	}
 }
 
-/* Leading card margins shift the visible gap away from the logical grid boundary. */
-.monaco-workbench.floating-panels .monaco-sash.vertical:not(.part .monaco-sash) {
+/* Leading card margins shift the visible gap away from the logical grid boundary.
+ * The edges of the quick input are sashes too, but not boundaries between cards. */
+.monaco-workbench.floating-panels .monaco-sash.vertical:not(:is(.part, .quick-input-widget) .monaco-sash) {
 	transform: translateX(calc((var(--modern-ui-floating-card-margin) - var(--modern-ui-floating-card-inner-margin)) / 2));
 }
 
@@ -597,7 +598,7 @@
 }
 
 /* Exterior ends stop at card gutters; junction markers instead meet the adjoining gap center. */
-.monaco-workbench.floating-panels .monaco-sash.vertical:not(.part .monaco-sash)::before {
+.monaco-workbench.floating-panels .monaco-sash.vertical:not(:is(.part, .quick-input-widget) .monaco-sash)::before {
 	top: var(--workbench-sash-highlight-start, var(--modern-ui-floating-card-inner-margin));
 	bottom: var(--workbench-sash-highlight-end, var(--modern-ui-floating-card-statusbar-margin));
 	height: auto;
@@ -605,7 +606,7 @@
 
 /* At the top window edge the cards take the outer gutter. Inset the sash
  * highlight to match so it doesn't overshoot above the cards. */
-.monaco-workbench.floating-panels.top-window-edge .monaco-sash.vertical:not(.part .monaco-sash)::before {
+.monaco-workbench.floating-panels.top-window-edge .monaco-sash.vertical:not(:is(.part, .quick-input-widget) .monaco-sash)::before {
 	top: var(--workbench-sash-highlight-start, var(--modern-ui-floating-card-outer-margin));
 }
 
@@ -616,7 +617,7 @@
  * bottom panel is present, since then the side/aux bars abut the panel card and keep
  * the normal zero trailing margin.
  */
-.monaco-workbench.floating-panels.nostatusbar:is(:not(.panel-position-bottom), .nopanel) .monaco-sash.vertical:not(.part .monaco-sash)::before {
+.monaco-workbench.floating-panels.nostatusbar:is(:not(.panel-position-bottom), .nopanel) .monaco-sash.vertical:not(:is(.part, .quick-input-widget) .monaco-sash)::before {
 	bottom: var(--workbench-sash-highlight-end, var(--modern-ui-floating-card-outer-margin));
 }
 
